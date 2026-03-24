@@ -1,0 +1,20 @@
+version: "3.9"
+
+# OTel overlay — add to base compose:
+#   docker compose -f docker-compose.yml -f docker-compose.otel.yml up
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    restart: unless-stopped
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./otel-config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8888:8888"   # Prometheus metrics
+
+  pyclaw:
+    environment:
+      GOCLAW_OTEL_ENDPOINT: "http://otel-collector:4317"

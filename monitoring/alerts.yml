@@ -1,0 +1,76 @@
+# Prometheus alerting rules for PyClaw gateway
+# Load with: alertmanager --config.file=alerts.yml
+# Or add to Prometheus rules_files config
+
+groups:
+  - name: pyclaw
+    interval: 30s
+    rules:
+
+      # ── Error rate ─────────────────────────────────────────────────────
+      - alert: PyclawHighErrorRate
+        expr: |
+          rate(http_requests_total{job="pyclaw", status=~"5.."}[5m])
+          / rate(http_requests_total{job="pyclaw"}[5m]) > 0.02
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PyClaw error rate >2%"
+          description: "HTTP 5xx rate is {{ $value | humanizePercentage }} over last 5m"
+
+      - alert: PyclawCriticalErrorRate
+        expr: |
+          rate(http_requests_total{job="pyclaw", status=~"5.."}[5m])
+          / rate(http_requests_total{job="pyclaw"}[5m]) > 0.10
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PyClaw critical error rate >10%"
+          description: "Immediate investigation required"
+
+      # ── Latency ────────────────────────────────────────────────────────
+      - alert: PyclawHighLatency
+        expr: |
+          histogram_quantile(0.99,
+            rate(http_request_duration_seconds_bucket{job="pyclaw"}[5m])
+          ) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PyClaw P99 latency >2s"
+          description: "P99 latency is {{ $value }}s"
+
+      # ── Memory ────────────────────────────────────────────────────────
+      - alert: PyclawHighMemory
+        expr: |
+          process_resident_memory_bytes{job="pyclaw"} > 1073741824  # 1GB
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PyClaw memory usage >1GB"
+          description: "Current: {{ $value | humanize1024 }}B"
+
+      # ── DB connection pool ────────────────────────────────────────────
+      - alert: PyclawDBPoolExhausted
+        expr: |
+          pyclaw_db_pool_available{job="pyclaw"} / pyclaw_db_pool_size{job="pyclaw"} < 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PyClaw DB pool <10% available"
+          description: "Only {{ $value | humanizePercentage }} of DB connections available"
+
+      # ── Service down ──────────────────────────────────────────────────
+      - alert: PyclawDown
+        expr: up{job="pyclaw"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PyClaw gateway is down"
+          description: "Instance {{ $labels.instance }} is unreachable"

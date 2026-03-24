@@ -1,0 +1,85 @@
+version: "3.9"
+
+# PyClaw docker-compose — development + production overlay
+# Usage:
+#   docker compose up                    # start all services
+#   docker compose -f docker-compose.yml -f docker-compose.otel.yml up   # with OTel
+
+services:
+  # ── PostgreSQL 18 ───────────────────────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: goclaw
+      POSTGRES_USER: goclaw
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-goclaw_dev}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U goclaw"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis (optional cache) ───────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # ── PyClaw Gateway ──────────────────────────────────────────────────────────
+  pyclaw:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GOCLAW_POSTGRES_DSN: postgresql://goclaw:${POSTGRES_PASSWORD:-goclaw_dev}@postgres:5432/goclaw
+      GOCLAW_REDIS_DSN: redis://redis:6379/0
+      GOCLAW_GATEWAY_TOKEN: ${GOCLAW_GATEWAY_TOKEN:-}
+      GOCLAW_ENCRYPTION_KEY: ${GOCLAW_ENCRYPTION_KEY:-}
+      GOCLAW_HOST: 0.0.0.0
+      GOCLAW_PYTHON_PORT: "18791"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "18791:18791"
+    volumes:
+      - pyclaw_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:18791/health')\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  # ── Nginx reverse proxy ─────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - pyclaw
+    volumes:
+      - ./nginx:/etc/nginx/conf.d:ro
+    ports:
+      - "80:80"
+      - "443:443"
+
+volumes:
+  postgres_data:
+  redis_data:
+  pyclaw_data:
